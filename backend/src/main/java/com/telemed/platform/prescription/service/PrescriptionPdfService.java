@@ -27,8 +27,13 @@ public class PrescriptionPdfService {
             PDType1Font regular = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
             PDType1Font bold = new PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD);
             List<String> lines = new ArrayList<>();
-            lines.add("ORDONNANCE MEDICALE");
+            boolean signed = prescription.getSignedByUserId() != null
+                    && prescription.getSignedAt() != null
+                    && prescription.getContentSha256() != null
+                    && prescription.getDigitalSignature() != null;
+            lines.add(signed ? "ORDONNANCE MEDICALE - SIGNEE" : "ORDONNANCE MEDICALE");
             lines.add("");
+            lines.add("Rendez-vous : " + prescription.getAppointment().getId());
             lines.add("Date de prescription : " + prescription.getDate());
             var doctor = prescription.getAppointment().getDoctor();
             String doctorName = java.util.stream.Stream.of(doctor.getFirstName(), doctor.getLastName())
@@ -39,6 +44,20 @@ public class PrescriptionPdfService {
             }
             if (org.springframework.util.StringUtils.hasText(doctor.getSpecialty())) {
                 lines.add("Specialite : " + doctor.getSpecialty());
+            }
+            if (prescription.getSignedByUserId() != null) {
+                lines.add("Medecin signataire (identifiant interne) : " + prescription.getSignedByUserId());
+            }
+            if (prescription.getSignedAt() != null) {
+                lines.add("Signe le : " + prescription.getSignedAt());
+            }
+            if (prescription.getContentSha256() != null) {
+                lines.add("Empreinte SHA-256 du contenu signe :");
+                lines.addAll(wrap(prescription.getContentSha256(), regular, 10));
+            }
+            if (prescription.getDigitalSignature() != null) {
+                lines.add("Signature HMAC-SHA256 :");
+                lines.addAll(wrap(prescription.getDigitalSignature(), regular, 10));
             }
             lines.add("");
             lines.add("Contenu :");

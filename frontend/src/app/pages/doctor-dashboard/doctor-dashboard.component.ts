@@ -1008,10 +1008,46 @@ export class DoctorDashboardComponent implements OnInit, OnDestroy {
       },
       error: error => {
         this.savingPrescription.set(false);
-        this.error.set(error.status === 400
-          ? 'Cette ordonnance ne peut être validée que pendant un rendez-vous confirmé en cours ou après sa fin.'
-          : 'Impossible de valider cette ordonnance.');
+        if (error instanceof HttpErrorResponse && error.status === 409) {
+          this.refreshPrescriptionAfterConflict();
+        } else if (error instanceof HttpErrorResponse && error.status === 0) {
+          this.error.set('L’API est injoignable. Vérifiez que le backend est démarré sur le port configuré, puis réessayez.');
+        } else if (error instanceof HttpErrorResponse && error.status === 400) {
+          this.error.set('Cette ordonnance ne peut être validée que pendant un rendez-vous confirmé en cours ou après sa fin.');
+        } else if (error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403)) {
+          this.error.set('Votre session a expiré ou vous n’êtes pas autorisé à valider cette ordonnance. Reconnectez-vous.');
+        } else if (error instanceof HttpErrorResponse && error.status === 404) {
+          this.error.set('Cette ordonnance est introuvable. Actualisez la page et vérifiez le rendez-vous sélectionné.');
+        } else {
+          this.error.set('Impossible de valider cette ordonnance. Réessayez plus tard.');
+        }
       }
+    });
+  }
+
+  private refreshPrescriptionAfterConflict(): void {
+    const appointmentId = this.selectedAppointmentId();
+    if (!appointmentId) {
+      this.error.set('L’ordonnance a changé entre-temps. Actualisez la page avant de réessayer.');
+      return;
+    }
+    this.api.doctorPrescription(appointmentId).subscribe({
+      next: prescription => {
+        if (!prescription) {
+          this.createdPrescription.set(null);
+          this.prescriptionContent = '';
+          this.prescriptionHistory.set([]);
+          this.error.set('L’ordonnance n’existe plus. Actualisez la page avant de réessayer.');
+          return;
+        }
+        this.createdPrescription.set(prescription);
+        this.prescriptionContent = prescription.content;
+        this.loadPrescriptionHistory(prescription.id);
+        this.error.set(prescription.status === 'VALIDATED'
+          ? 'Cette ordonnance a déjà été validée. Son état a été actualisé.'
+          : 'Cette ordonnance a été modifiée entre-temps. Son état a été actualisé ; vérifiez-la avant de réessayer.');
+      },
+      error: () => this.error.set('Un conflit est survenu et l’ordonnance n’a pas pu être actualisée. Rechargez la page avant de réessayer.')
     });
   }
 

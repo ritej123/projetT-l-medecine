@@ -20,6 +20,7 @@ import com.telemed.platform.patient.repository.PatientRepository;
 import com.telemed.platform.prescription.api.PrescriptionResponse;
 import com.telemed.platform.prescription.api.PatientPrescriptionResponse;
 import com.telemed.platform.prescription.domain.Prescription;
+import com.telemed.platform.prescription.domain.PrescriptionRevision;
 import com.telemed.platform.prescription.domain.PrescriptionStatus;
 import com.telemed.platform.prescription.mapper.PrescriptionMapper;
 import com.telemed.platform.prescription.repository.PrescriptionRepository;
@@ -30,6 +31,7 @@ import com.telemed.platform.doctor.domain.Doctor;
 import com.telemed.platform.patient.domain.Patient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -53,16 +55,19 @@ class PrescriptionServiceTest {
     @Mock
     private PrescriptionMapper prescriptionMapper;
 
+    private PrescriptionSigningService signingService;
     private PrescriptionService service;
 
     @BeforeEach
     void setUp() {
+        signingService = new PrescriptionSigningService("test-prescription-signing-secret-32-bytes");
         service = new PrescriptionService(
                 appointmentRepository,
                 patientRepository,
                 prescriptionRepository,
                 revisionRepository,
                 prescriptionMapper,
+                signingService,
                 Clock.systemUTC(),
                 ZoneId.of("UTC"));
     }
@@ -154,13 +159,15 @@ class PrescriptionServiceTest {
     }
 
     @Test
-    void validatesDraftWithoutCreatingADigitalSignature() {
+    void signsPrescriptionContentWhenValidatingDraft() {
+        signingService = new PrescriptionSigningService("test-prescription-signing-secret-32-bytes");
         service = new PrescriptionService(
                 appointmentRepository,
                 patientRepository,
                 prescriptionRepository,
                 revisionRepository,
                 prescriptionMapper,
+                signingService,
                 Clock.fixed(Clock.systemUTC().instant(), ZoneId.of("UTC")),
                 ZoneId.of("UTC"));
         User doctorUser = new User("doctor@example.test", "hash", Role.DOCTOR);
@@ -169,11 +176,14 @@ class PrescriptionServiceTest {
                 new Patient(new User("patient@example.test", "hash", Role.PATIENT), null),
                 new Doctor(doctorUser, "General", null),
                 LocalDateTime.now().minusHours(1), 30);
+        UUID appointmentId = UUID.randomUUID();
+        ReflectionTestUtils.setField(appointment, "id", appointmentId);
         appointment.setStatus(AppointmentStatus.DONE);
         Prescription prescription = new Prescription(appointment, "Confidential content");
         UUID prescriptionId = UUID.randomUUID();
         ReflectionTestUtils.setField(prescription, "id", prescriptionId);
-        when(prescriptionRepository.findById(prescriptionId)).thenReturn(Optional.of(prescription));
+        when(prescriptionRepository.findWithAppointmentDoctorById(prescriptionId))
+                .thenReturn(Optional.of(prescription));
         when(revisionRepository.findMaxRevisionNumber(any())).thenReturn(0);
         when(prescriptionMapper.toResponse(prescription)).thenAnswer(invocation -> new PrescriptionResponse(
                 prescriptionId, null, prescription.getContent(), prescription.getStatus(), prescription.getDate(),
@@ -184,10 +194,14 @@ class PrescriptionServiceTest {
 
         assertThat(response.status()).isEqualTo(PrescriptionStatus.VALIDATED);
         assertThat(response.date()).isNotNull();
-        assertThat(response.signedAt()).isNull();
-        assertThat(response.signedByUserId()).isNull();
-        assertThat(response.contentSha256()).isNull();
-        assertThat(response.digitalSignature()).isNull();
+        assertThat(response.signedAt()).isNotNull();
+        assertThat(response.signedByUserId()).isEqualTo(doctorUser.getId());
+        assertThat(response.contentSha256()).matches("[0-9a-f]{64}");
+        assertThat(response.digitalSignature()).matches("[0-9a-f]{64}");
+
+        ArgumentCaptor<PrescriptionRevision> revisionCaptor = ArgumentCaptor.forClass(PrescriptionRevision.class);
+        verify(revisionRepository).save(revisionCaptor.capture());
+        assertThat(revisionCaptor.getValue().getChangeType()).isEqualTo("VALIDATED");
     }
 
     @Test
@@ -201,7 +215,8 @@ class PrescriptionServiceTest {
         Prescription prescription = new Prescription(appointment, "Contenu inchangé");
         ReflectionTestUtils.setField(prescription, "id", prescriptionId);
         prescription.validateOn(LocalDate.now(), UUID.randomUUID(), null, "legacy-hash", "legacy-signature");
-        when(prescriptionRepository.findById(prescriptionId)).thenReturn(Optional.of(prescription));
+        when(prescriptionRepository.findWithAppointmentDoctorById(prescriptionId))
+                .thenReturn(Optional.of(prescription));
         when(prescriptionMapper.toResponse(prescription)).thenAnswer(invocation -> new PrescriptionResponse(
                 prescriptionId, null, prescription.getContent(), prescription.getStatus(), prescription.getDate(),
                 prescription.getSignedByUserId(), prescription.getSignedAt(),

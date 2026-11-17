@@ -1,0 +1,261 @@
+[1mdiff --git a/.env.example b/.env.example[m
+[1mindex bdf4394..97c1080 100644[m
+[1m--- a/.env.example[m
+[1m+++ b/.env.example[m
+[36m@@ -8,6 +8,7 @@[m [mDB_USERNAME=postgres[m
+ DB_PASSWORD=[m
+ [m
+ JWT_SECRET=[m
+[32m+[m[32mPRESCRIPTION_SIGNING_SECRET=[m
+ BOOTSTRAP_ADMIN_EMAIL=[m
+ BOOTSTRAP_ADMIN_PASSWORD=[m
+ [m
+[1mdiff --git a/README.md b/README.md[m
+[1mindex 57c6ff9..f4542c9 100644[m
+[1m--- a/README.md[m
+[1m+++ b/README.md[m
+[36m@@ -17,7 +17,7 @@[m [mSocle de plateforme de télémédecine avec Angular, Spring Boot, PostgreSQL et[m
+    # Générer une valeur différente pour chaque secret, puis les inscrire dans .env :[m
+    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" # DB_PASSWORD[m
+    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" # JWT_SECRET[m
+[31m-   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" # JWT_SECRET[m
+[32m+[m[32m   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" # PRESCRIPTION_SIGNING_SECRET[m
+    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" # BOOTSTRAP_ADMIN_PASSWORD (facultatif si un admin existe déjà)[m
+    ```[m
+ [m
+[36m@@ -53,7 +53,7 @@[m [mSocle de plateforme de télémédecine avec Angular, Spring Boot, PostgreSQL et[m
+ [m
+    Les parcours Angular incluent l'accueil, l'inscription/connexion, les tableaux de bord patient, médecin et administrateur, ainsi que la réservation mensuelle des créneaux libres. Le navigateur conserve les jetons dans `sessionStorage`; les routes patient/médecin/administrateur sont protégées par le rôle du jeton et chaque appel API envoie le jeton d'accès. Un compte doté du rôle ADMIN ouvre l'espace `/admin` pour consulter les statistiques, gérer les comptes et rendez-vous, valider les médecins et consulter le journal d'audit. L'espace patient permet de réserver, consulter ses ordonnances et annuler ses rendez-vous actifs. L'espace médecin s'appuie sur les API sécurisées pour consulter les statistiques, gérer son agenda et ses indisponibilités, suivre ses patients autorisés, rédiger des comptes rendus, gérer les ordonnances et retrouver ses notifications.[m
+ [m
+[31m-Le profil `prod` (à activer avec `SPRING_PROFILES_ACTIVE=prod`) exige `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` et `CORS_ALLOWED_ORIGINS`. Le backend refuse aussi de démarrer hors profil `dev` si le mot de passe de base est absent ou si le secret JWT fait moins de 32 octets. En production, injectez les secrets depuis un gestionnaire de secrets ; ne chargez pas `.env` depuis le dépôt.[m
+[32m+[m[32mLe profil `prod` (à activer avec `SPRING_PROFILES_ACTIVE=prod`) exige `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `PRESCRIPTION_SIGNING_SECRET` et `CORS_ALLOWED_ORIGINS`. `PRESCRIPTION_SIGNING_SECRET` doit contenir au moins 32 octets et doit rester stable pour permettre la vérification des ordonnances déjà signées. En production, injectez les secrets depuis un gestionnaire de secrets ; ne chargez pas `.env` depuis le dépôt.[m
+ [m
+ Sans Docker, créez une base PostgreSQL nommée `basetélé` et un utilisateur compatible (par défaut `postgres` dans les configs locales) avec un mot de passe non vide, puis fournissez les variables de connexion.[m
+ [m
+[36m@@ -97,7 +97,7 @@[m [mLes routes `/api/v1/patient/**`, `/api/v1/doctor/**` et `/api/v1/admin/**` sont[m
+ - `/api/v1/patient/appointments` et `/api/v1/patient/prescriptions` : gestion patient ; seules les ordonnances validées sont retournées.[m
+ - `POST /api/v1/doctor/appointments/{appointmentId}/prescription/draft` : génère un brouillon d'ordonnance à partir des notes, après anonymisation côté serveur, pendant la plage d'une consultation confirmée ou après un rendez-vous terminé.[m
+ - `PUT /api/v1/doctor/prescriptions/{id}` : modification du brouillon ; `GET .../{id}/history` : historique des révisions, réservé au médecin traitant.[m
+[31m-- `PATCH /api/v1/doctor/prescriptions/{id}/validate` : validation par le médecin ; le PDF standard, sans signature numérique, est disponible à `/api/v1/doctor/prescriptions/{id}/pdf` et pour le patient concerné à `/api/v1/patient/prescriptions/{id}/pdf`.[m
+[32m+[m[32m- `PATCH /api/v1/doctor/prescriptions/{id}/validate` : validation par le médecin ; calcule l’empreinte SHA-256 du contenu et une signature interne HMAC-SHA256 liée à l’identifiant du rendez-vous, du médecin, de l’ordonnance et à l’heure de validation. Ces éléments sont imprimés dans le PDF accessible à `/api/v1/doctor/prescriptions/{id}/pdf` et au patient concerné à `/api/v1/patient/prescriptions/{id}/pdf`. Cette preuve HMAC assure l’intégrité dans la plateforme, mais n’est pas une signature électronique qualifiée.[m
+ - `GET /api/v1/health` : endpoint public ne retournant que l'état du service.[m
+ - `/teleconsultation/{appointmentId}` : salle vidéo Angular. Avant d’activer les périphériques, `GET /api/v1/teleconsultations/{appointmentId}/access` vérifie que l’utilisateur est le patient ou le médecin du rendez-vous, que celui-ci est confirmé et que l’horaire de consultation est en cours. La signalisation STOMP est authentifiée par JWT et réapplique cette autorisation aux abonnements et messages.[m
+ [m
+[36m@@ -107,7 +107,7 @@[m [mLes routes métier exigent `Authorization: Bearer <access_token>` et vérifient[m
+ [m
+ Les réservations sont transactionnelles. Un verrou optimiste versionné sur chaque créneau, des contraintes d'exclusion PostgreSQL contre les chevauchements de réservations et de plages de disponibilité, ainsi que les contraintes uniques, empêchent les doubles réservations et les horaires qui se chevauchent ; les conflits concurrents retournent HTTP 409. La migration `V3` utilise l'extension PostgreSQL `btree_gist`.[m
+ [m
+[31m-Les migrations additives `V6` et `V7` étendent le profil professionnel, les comptes rendus et leur historique, les indisponibilités datées, le centre de notifications et l'outbox de replanification. La migration `V12` ajoute le motif de consultation nullable sans modifier les rendez-vous existants. Ces migrations conservent les données présentes ; aucun effacement ni réinitialisation du schéma n'est requis.[m
+[32m+[m[32mLes migrations additives `V6` et `V7` étendent le profil professionnel, les comptes rendus et leur historique, les indisponibilités datées, le centre de notifications et l'outbox de replanification. La migration `V12` ajoute le motif de consultation nullable sans modifier les rendez-vous existants. La migration `V13` autorise le type de révision créé lors de la signature d’une ordonnance. Ces migrations conservent les données présentes ; aucun effacement ni réinitialisation du schéma n'est requis.[m
+ [m
+ Les confirmations sont placées dans une outbox transactionnelle à l'enregistrement ; un rappel est planifié une heure avant le rendez-vous si celui-ci est réservé plus d'une heure à l'avance. Les notifications sont envoyées par SMTP (`MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`) avec reprises et délai exponentiel. En cas d'annulation, les messages encore en attente sont supprimés de la file. Le fuseau horaire est configurable avec `APPOINTMENT_ZONE_ID` (défaut `Europe/Paris`). Configurez SMTP pour activer l'envoi réel.[m
+ [m
+[1mdiff --git a/backend/src/main/java/com/telemed/platform/auth/api/RegisterPatientRequest.java b/backend/src/main/java/com/telemed/platform/auth/api/RegisterPatientRequest.java[m
+[1mindex 3975367..658a931 100644[m
+[1m--- a/backend/src/main/java/com/telemed/platform/auth/api/RegisterPatientRequest.java[m
+[1m+++ b/backend/src/main/java/com/telemed/platform/auth/api/RegisterPatientRequest.java[m
+[36m@@ -2,9 +2,13 @@[m [mpackage com.telemed.platform.auth.api;[m
+ [m
+ import jakarta.validation.constraints.Email;[m
+ import jakarta.validation.constraints.NotBlank;[m
+[32m+[m[32mimport jakarta.validation.constraints.Pattern;[m
+ import jakarta.validation.constraints.Size;[m
+ [m
+ public record RegisterPatientRequest([m
+         @NotBlank @Email @Size(max = 254) String email,[m
+[31m-        @NotBlank @Size(min = 12, max = 72) String password) {[m
+[32m+[m[32m        @NotBlank @Size(min = 12, max = 72)[m
+[32m+[m[32m        @Pattern(regexp = "^(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9\\s]).+$",[m
+[32m+[m[32m                message = "Le mot de passe doit contenir une majuscule, un chiffre et un caractère spécial.")[m
+[32m+[m[32m        String password) {[m
+ }[m
+[1mdiff --git a/backend/src/main/java/com/telemed/platform/prescription/repository/PrescriptionRepository.java b/backend/src/main/java/com/telemed/platform/prescription/repository/PrescriptionRepository.java[m
+[1mindex b1497b2..cf2b87e 100644[m
+[1m--- a/backend/src/main/java/com/telemed/platform/prescription/repository/PrescriptionRepository.java[m
+[1m+++ b/backend/src/main/java/com/telemed/platform/prescription/repository/PrescriptionRepository.java[m
+[36m@@ -6,12 +6,17 @@[m [mimport java.util.UUID;[m
+ [m
+ import com.telemed.platform.prescription.domain.Prescription;[m
+ import com.telemed.platform.prescription.domain.PrescriptionStatus;[m
+[32m+[m[32mimport org.springframework.data.jpa.repository.EntityGraph;[m
+ import org.springframework.data.jpa.repository.JpaRepository;[m
+ [m
+ public interface PrescriptionRepository extends JpaRepository<Prescription, UUID> {[m
+ [m
+     Optional<Prescription> findByAppointmentId(UUID appointmentId);[m
+ [m
+[32m+[m[32m    @EntityGraph(attributePaths = {"appointment.doctor"})[m
+[32m+[m[32m    Optional<Prescription> findWithAppointmentDoctorById(UUID id);[m
+[32m+[m
+[32m+[m[32m    @EntityGraph(attributePaths = {"appointment.doctor"})[m
+     Optional<Prescription> findByIdAndAppointmentPatientUserEmailIgnoreCaseAndStatus([m
+             UUID prescriptionId, String patientEmail, PrescriptionStatus status);[m
+ [m
+[1mdiff --git a/backend/src/main/java/com/telemed/platform/prescription/service/PrescriptionPdfService.java b/backend/src/main/java/com/telemed/platform/prescription/service/PrescriptionPdfService.java[m
+[1mindex ac491d0..4bbdc21 100644[m
+[1m--- a/backend/src/main/java/com/telemed/platform/prescription/service/PrescriptionPdfService.java[m
+[1m+++ b/backend/src/main/java/com/telemed/platform/prescription/service/PrescriptionPdfService.java[m
+[36m@@ -27,8 +27,13 @@[m [mpublic class PrescriptionPdfService {[m
+             PDType1Font regular = new PDType1Font(Standard14Fonts.FontName.HELVETICA);[m
+             PDType1Font bold = new PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD);[m
+             List<String> lines = new ArrayList<>();[m
+[31m-            lines.add("ORDONNANCE MEDICALE");[m
+[32m+[m[32m            boolean signed = prescription.getSignedByUserId() != null[m
+[32m+[m[32m                    && prescription.getSignedAt() != null[m
+[32m+[m[32m                    && prescription.getContentSha256() != null[m
+[32m+[m[32m                    && prescription.getDigitalSignature() != null;[m
+[32m+[m[32m            lines.add(signed ? "ORDONNANCE MEDICALE - SIGNEE" : "ORDONNANCE MEDICALE");[m
+             lines.add("");[m
+[32m+[m[32m            lines.add("Rendez-vous : " + prescription.getAppointment().getId());[m
+             lines.add("Date de prescription : " + prescription.getDate());[m
+             var doctor = prescription.getAppointment().getDoctor();[m
+             String doctorName = java.util.stream.Stream.of(doctor.getFirstName(), doctor.getLastName())[m
+[36m@@ -40,6 +45,20 @@[m [mpublic class PrescriptionPdfService {[m
+             if (org.springframework.util.StringUtils.hasText(doctor.getSpecialty())) {[m
+                 lines.add("Specialite : " + doctor.getSpecialty());[m
+             }[m
+[32m+[m[32m            if (prescription.getSignedByUserId() != null) {[m
+[32m+[m[32m                lines.add("Medecin signataire (identifiant interne) : " + prescription.getSignedByUserId());[m
+[32m+[m[32m            }[m
+[32m+[m[32m            if (prescription.getSignedAt() != null) {[m
+[32m+[m[32m                lines.add("Signe le : " + prescription.getSignedAt());[m
+[32m+[m[32m            }[m
+[32m+[m[32m            if (prescription.getContentSha256() != null) {[m
+[32m+[m[32m                lines.add("Empreinte SHA-256 du contenu signe :");[m
+[32m+[m[32m                lines.addAll(wrap(prescription.getContentSha256(), regular, 10));[m
+[32m+[m[32m            }[m
+[32m+[m[32m            if (prescription.getDigitalSignature() != null) {[m
+[32m+[m[32m                lines.add("Signature HMAC-SHA256 :");[m
+[32m+[m[32m                lines.addAll(wrap(prescription.getDigitalSignature(), regular, 10));[m
+[32m+[m[32m            }[m
+             lines.add("");[m
+             lines.add("Contenu :");[m
+             lines.addAll(wrap(prescription.getContent(), regular, 10));[m
+[1mdiff --git a/backend/src/main/java/com/telemed/platform/prescription/service/PrescriptionService.java b/backend/src/main/java/com/telemed/platform/prescription/service/PrescriptionService.java[m
+[1mindex a435712..7898918 100644[m
+[1m--- a/backend/src/main/java/com/telemed/platform/prescription/service/PrescriptionService.java[m
+[1m+++ b/backend/src/main/java/com/telemed/platform/prescription/service/PrescriptionService.java[m
+[36m@@ -1,8 +1,10 @@[m
+ package com.telemed.platform.prescription.service;[m
+ [m
+ import java.time.Clock;[m
+[32m+[m[32mimport java.time.Instant;[m
+ import java.time.LocalDate;[m
+ import java.time.ZoneId;[m
+[32m+[m[32mimport java.time.temporal.ChronoUnit;[m
+ import java.util.List;[m
+ import java.util.Optional;[m
+ import java.util.UUID;[m
+[36m@@ -35,6 +37,7 @@[m [mpublic class PrescriptionService {[m
+     private final PrescriptionRepository prescriptionRepository;[m
+     private final PrescriptionRevisionRepository revisionRepository;[m
+     private final PrescriptionMapper prescriptionMapper;[m
+[32m+[m[32m    private final PrescriptionSigningService signingService;[m
+     private final Clock clock;[m
+     private final ZoneId appointmentZone;[m
+ [m
+[36m@@ -44,6 +47,7 @@[m [mpublic class PrescriptionService {[m
+             PrescriptionRepository prescriptionRepository,[m
+             PrescriptionRevisionRepository revisionRepository,[m
+             PrescriptionMapper prescriptionMapper,[m
+[32m+[m[32m            PrescriptionSigningService signingService,[m
+             Clock clock,[m
+             ZoneId appointmentZone) {[m
+         this.appointmentRepository = appointmentRepository;[m
+[36m@@ -51,6 +55,7 @@[m [mpublic class PrescriptionService {[m
+         this.prescriptionRepository = prescriptionRepository;[m
+         this.revisionRepository = revisionRepository;[m
+         this.prescriptionMapper = prescriptionMapper;[m
+[32m+[m[32m        this.signingService = signingService;[m
+         this.clock = clock;[m
+         this.appointmentZone = appointmentZone;[m
+     }[m
+[36m@@ -148,7 +153,19 @@[m [mpublic class PrescriptionService {[m
+                     "L'ordonnance peut être validée pendant le rendez-vous confirmé ou après sa fin.");[m
+         }[m
+         UUID doctorUserId = prescription.getAppointment().getDoctor().getUser().getId();[m
+[31m-        prescription.validateOn(LocalDate.now(clock));[m
+[32m+[m[32m        Instant signedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);[m
+[32m+[m[32m        PrescriptionSigningService.Signature signature = signingService.sign([m
+[32m+[m[32m                prescription.getId(),[m
+[32m+[m[32m                prescription.getAppointment().getId(),[m
+[32m+[m[32m                doctorUserId,[m
+[32m+[m[32m                signedAt,[m
+[32m+[m[32m                prescription.getContent());[m
+[32m+[m[32m        prescription.validateOn([m
+[32m+[m[32m                LocalDate.now(clock.withZone(appointmentZone)),[m
+[32m+[m[32m                doctorUserId,[m
+[32m+[m[32m                signedAt,[m
+[32m+[m[32m                signature.contentSha256(),[m
+[32m+[m[32m                signature.digitalSignature());[m
+         addRevision(prescription, doctorUserId, "VALIDATED");[m
+         return prescriptionMapper.toResponse(prescription);[m
+     }[m
+[36m@@ -218,7 +235,7 @@[m [mpublic class PrescriptionService {[m
+     }[m
+ [m
+     private Prescription findDoctorPrescription(String doctorEmail, UUID prescriptionId) {[m
+[31m-        Prescription prescription = prescriptionRepository.findById(prescriptionId)[m
+[32m+[m[32m        Prescription prescription = prescriptionRepository.findWithAppointmentDoctorById(prescriptionId)[m
+                 .orElseThrow(() -> new NotFoundException("Ordonnance introuvable."));[m
+         if (!prescription.getAppointment().getDoctor().getUser().getEmail().equalsIgnoreCase(doctorEmail)) {[m
+             throw new NotFoundException("Ordonnance introuvable.");[m
+[1mdiff --git a/backend/src/main/java/com/telemed/platform/user/api/CreateDoctorRequest.java b/backend/src/main/java/com/telemed/platform/user/api/CreateDoctorRequest.java[m
+[1mindex 87f7a7c..209b211 100644[m
+[1m--- a/backend/src/main/java/com/telemed/platform/user/api/CreateDoctorRequest.java[m
+[1m+++ b/backend/src/main/java/com/telemed/platform/user/api/CreateDoctorRequest.java[m
+[36m@@ -2,11 +2,15 @@[m [mpackage com.telemed.platform.user.api;[m
+ [m
+ import jakarta.validation.constraints.Email;[m
+ import jakarta.validation.constraints.NotBlank;[m
+[32m+[m[32mimport jakarta.validation.constraints.Pattern;[m
+ import jakarta.validation.constraints.Size;[m
+ [m
+ public record CreateDoctorRequest([m
+         @NotBlank @Email @Size(max = 254) String email,[m
+[31m-        @NotBlank @Size(min = 12, max = 72) String password,[m
+[32m+[m[32m        @NotBlank @Size(min = 12, max = 72)[m
+[32m+[m[32m        @Pattern(regexp = "^(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9\\s]).+$",[m
+[32m+[m[32m                message = "Le mot de passe doit contenir une majuscule, un chiffre et un caractère spécial.")[m
+[32m+[m[32m        String password,[m
+         @NotBlank @Size(max = 120) String specialty,[m
+         @Size(max = 4000) String bio,[m
+         @NotBlank @Size(max = 80) String firstName,[m
+[1mdiff --git a/backend/src/main/resources/application-prod.yml b/backend/src/main/resources/application-prod.yml[m
+[1mindex 68a55ee..a51573d 100644[m
+[1m--- a/backend/src/main/resources/application-prod.yml[m
+[1m+++ b/backend/src/main/resources/application-prod.yml[m
+[36m@@ -8,5 +8,7 @@[m [mapp:[m
+   security:[m
+     jwt:[m
+       secret: ${JWT_SECRET}[m
+[32m+[m[32m  prescription-signing:[m
+[32m+[m[32m    secret: ${PRESCRIPTION_SIGNING_SECRET}[m
+   cors:[m
+     allowed-origins: ${CORS_ALLOWED_ORIGINS}[m
+[1mdiff --git a/backend/src/main/resources/application.yml b/backend/src/main/resources/application.yml[m
+[1mindex 12a64e4..00e8bee 100644[m
+[1m--- a/backend/src/main/resources/application.yml[m
+[1m+++ b/backend/src/main/resources/application.yml[m
+[36m@@ -40,6 +40,8 @@[m [mapp:[m
+       refresh-token-ttl: ${JWT_REFRESH_TTL:P14D}[m
+   cors:[m
+     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}[m
+[32m+[m[32m  prescription-signing:[m
+[32m+[m[32m    secret: ${PRESCRIPTION_SIGNING_SECRET:}[m
+   appointment:[m
+     zone-id: ${APPOINTMENT_ZONE_ID:Europe/Paris}[m
+   bootstrap:[m
+[1mdiff --git a/backend/src/test/java/com/telemed/platform/prescription/service/PrescriptionPdfServiceTest.java b/backend/src/test/java/com/telemed/platform/prescription/service/PrescriptionPdfServiceTest.java[m
+[1mindex 85345ca..e922656 100644[m
+[1m--- a/backend/src/test/java/com/telemed/platform/prescription/service/PrescriptionPdfServiceTest.java[m
+[1m+++ b/backend/src/test/java/com/telemed/platform/prescription/service/PrescriptionPdfServiceTest.java[m
+[36m@@ -3,6 +3,7 @@[m [mpackage com.telemed.platform.prescription.service;[m
+ import static org.assertj.core.api.Assertions.assertThat;[m
+ [m
+ import java.nio.charset.StandardCharsets;[m
+[32m+[m[32mimport java.time.Instant;[m
+ import java.time.LocalDate;[m
+ import java.time.LocalDateTime;[m
+ import java.util.UUID;[m
+[36m@@ -16,6 +

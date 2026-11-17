@@ -1,8 +1,10 @@
 package com.telemed.platform.prescription.service;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -35,6 +37,7 @@ public class PrescriptionService {
     private final PrescriptionRepository prescriptionRepository;
     private final PrescriptionRevisionRepository revisionRepository;
     private final PrescriptionMapper prescriptionMapper;
+    private final PrescriptionSigningService signingService;
     private final Clock clock;
     private final ZoneId appointmentZone;
 
@@ -44,6 +47,7 @@ public class PrescriptionService {
             PrescriptionRepository prescriptionRepository,
             PrescriptionRevisionRepository revisionRepository,
             PrescriptionMapper prescriptionMapper,
+            PrescriptionSigningService signingService,
             Clock clock,
             ZoneId appointmentZone) {
         this.appointmentRepository = appointmentRepository;
@@ -51,6 +55,7 @@ public class PrescriptionService {
         this.prescriptionRepository = prescriptionRepository;
         this.revisionRepository = revisionRepository;
         this.prescriptionMapper = prescriptionMapper;
+        this.signingService = signingService;
         this.clock = clock;
         this.appointmentZone = appointmentZone;
     }
@@ -148,7 +153,19 @@ public class PrescriptionService {
                     "L'ordonnance peut être validée pendant le rendez-vous confirmé ou après sa fin.");
         }
         UUID doctorUserId = prescription.getAppointment().getDoctor().getUser().getId();
-        prescription.validateOn(LocalDate.now(clock));
+        Instant signedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        PrescriptionSigningService.Signature signature = signingService.sign(
+                prescription.getId(),
+                prescription.getAppointment().getId(),
+                doctorUserId,
+                signedAt,
+                prescription.getContent());
+        prescription.validateOn(
+                LocalDate.now(clock.withZone(appointmentZone)),
+                doctorUserId,
+                signedAt,
+                signature.contentSha256(),
+                signature.digitalSignature());
         addRevision(prescription, doctorUserId, "VALIDATED");
         return prescriptionMapper.toResponse(prescription);
     }
@@ -218,7 +235,7 @@ public class PrescriptionService {
     }
 
     private Prescription findDoctorPrescription(String doctorEmail, UUID prescriptionId) {
-        Prescription prescription = prescriptionRepository.findById(prescriptionId)
+        Prescription prescription = prescriptionRepository.findWithAppointmentDoctorById(prescriptionId)
                 .orElseThrow(() -> new NotFoundException("Ordonnance introuvable."));
         if (!prescription.getAppointment().getDoctor().getUser().getEmail().equalsIgnoreCase(doctorEmail)) {
             throw new NotFoundException("Ordonnance introuvable.");

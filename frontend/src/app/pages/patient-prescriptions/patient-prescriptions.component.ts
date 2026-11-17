@@ -1,4 +1,5 @@
 import { DatePipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, computed, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { PatientPrescription, TelemedApiService } from '../../core/telemed-api.service';
@@ -170,7 +171,19 @@ export class PatientPrescriptionsComponent implements OnInit {
         document.body.removeChild(anchor);
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       },
-      error: () => this.error.set('Le téléchargement de cette ordonnance a échoué. Réessayez dans quelques instants.')
+      error: error => {
+        if (error instanceof HttpErrorResponse && error.status === 0) {
+          this.error.set('Le serveur ne répond pas. Vérifiez que le backend est démarré, puis réessayez.');
+        } else if (error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403)) {
+          this.error.set('Votre session a expiré ou vous n’êtes pas autorisé à télécharger cette ordonnance. Reconnectez-vous.');
+        } else if (error instanceof HttpErrorResponse && error.status === 404) {
+          this.error.set('Cette ordonnance est introuvable ou n’est pas encore validée par le médecin.');
+        } else if (error instanceof HttpErrorResponse && error.status >= 500) {
+          this.error.set('Le serveur n’a pas pu générer le PDF. Réessayez plus tard.');
+        } else {
+          this.error.set('Le téléchargement de cette ordonnance a échoué. Réessayez dans quelques instants.');
+        }
+      }
     });
   }
 }

@@ -44,12 +44,19 @@ import { AuthService } from '../../core/auth.service';
           <div class="password-wrap">
             <input id="password" name="password" [type]="showPassword() ? 'text' : 'password'"
                    [(ngModel)]="password" [autocomplete]="registering() ? 'new-password' : 'current-password'"
-                   minlength="12" maxlength="72" required placeholder="12 caractères minimum">
+                   minlength="12" maxlength="72" [pattern]="registering() ? passwordPattern : '.*'"
+                   [attr.aria-describedby]="registering() ? 'passwordHelp' : null"
+                   required placeholder="12 caractères minimum">
             <button type="button" (click)="showPassword.update(value => !value)"
                     [attr.aria-label]="showPassword() ? 'Masquer le mot de passe' : 'Afficher le mot de passe'">
               <span class="material-icons" aria-hidden="true">{{ showPassword() ? 'visibility_off' : 'visibility' }}</span>
             </button>
           </div>
+          @if (registering()) {
+            <p class="password-help" id="passwordHelp">
+              12 à 72 caractères, avec au moins une majuscule, un chiffre et un caractère spécial (hors espace).
+            </p>
+          }
           @if (!registering()) {
             <label for="captchaText">Entrez le code</label>
             <div class="captcha-row">
@@ -165,6 +172,7 @@ import { AuthService } from '../../core/auth.service';
     .captcha-refresh span:first-child { font-size:20px; }
     .captcha-refresh:disabled { opacity:.55; cursor:wait; }
     .captcha-help { margin:-5px 0 0; color:#75868a; font-size:11px; line-height:1.5; }
+    .password-help { margin:-5px 0 0; color:#75868a; font-size:11px; line-height:1.5; }
     .material-icons { font-size: 19px; }
     .privacy { margin: 2px 0 9px; color: #829197; font-size: 12px; line-height: 1.6; }
     .submit { display: flex; align-items: center; justify-content: center; gap: 10px; height: 50px; margin-top: 10px; border: 0; border-radius: 12px; background: #087e75; color: white; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; box-shadow: 0 8px 18px #087e752d; transition: transform .18s, background .18s; }
@@ -185,6 +193,7 @@ import { AuthService } from '../../core/auth.service';
   `]
 })
 export class AuthComponent implements OnInit {
+  readonly passwordPattern = '^(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9\\s]).+$';
   readonly registering = signal(false);
   readonly busy = signal(false);
   readonly error = signal('');

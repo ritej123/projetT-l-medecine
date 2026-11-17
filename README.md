@@ -17,7 +17,7 @@ Socle de plateforme de télémédecine avec Angular, Spring Boot, PostgreSQL et 
    # Générer une valeur différente pour chaque secret, puis les inscrire dans .env :
    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" # DB_PASSWORD
    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" # JWT_SECRET
-   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" # JWT_SECRET
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" # PRESCRIPTION_SIGNING_SECRET
    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" # BOOTSTRAP_ADMIN_PASSWORD (facultatif si un admin existe déjà)
    ```
 
@@ -53,7 +53,7 @@ Socle de plateforme de télémédecine avec Angular, Spring Boot, PostgreSQL et 
 
    Les parcours Angular incluent l'accueil, l'inscription/connexion, les tableaux de bord patient, médecin et administrateur, ainsi que la réservation mensuelle des créneaux libres. Le navigateur conserve les jetons dans `sessionStorage`; les routes patient/médecin/administrateur sont protégées par le rôle du jeton et chaque appel API envoie le jeton d'accès. Un compte doté du rôle ADMIN ouvre l'espace `/admin` pour consulter les statistiques, gérer les comptes et rendez-vous, valider les médecins et consulter le journal d'audit. L'espace patient permet de réserver, consulter ses ordonnances et annuler ses rendez-vous actifs. L'espace médecin s'appuie sur les API sécurisées pour consulter les statistiques, gérer son agenda et ses indisponibilités, suivre ses patients autorisés, rédiger des comptes rendus, gérer les ordonnances et retrouver ses notifications.
 
-Le profil `prod` (à activer avec `SPRING_PROFILES_ACTIVE=prod`) exige `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` et `CORS_ALLOWED_ORIGINS`. Le backend refuse aussi de démarrer hors profil `dev` si le mot de passe de base est absent ou si le secret JWT fait moins de 32 octets. En production, injectez les secrets depuis un gestionnaire de secrets ; ne chargez pas `.env` depuis le dépôt.
+Le profil `prod` (à activer avec `SPRING_PROFILES_ACTIVE=prod`) exige `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `PRESCRIPTION_SIGNING_SECRET` et `CORS_ALLOWED_ORIGINS`. `PRESCRIPTION_SIGNING_SECRET` doit contenir au moins 32 octets et doit rester stable pour permettre la vérification des ordonnances déjà signées. En production, injectez les secrets depuis un gestionnaire de secrets ; ne chargez pas `.env` depuis le dépôt.
 
 Sans Docker, créez une base PostgreSQL nommée `basetélé` et un utilisateur compatible (par défaut `postgres` dans les configs locales) avec un mot de passe non vide, puis fournissez les variables de connexion.
 
@@ -97,7 +97,7 @@ Les routes `/api/v1/patient/**`, `/api/v1/doctor/**` et `/api/v1/admin/**` sont 
 - `/api/v1/patient/appointments` et `/api/v1/patient/prescriptions` : gestion patient ; seules les ordonnances validées sont retournées.
 - `POST /api/v1/doctor/appointments/{appointmentId}/prescription/draft` : génère un brouillon d'ordonnance à partir des notes, après anonymisation côté serveur, pendant la plage d'une consultation confirmée ou après un rendez-vous terminé.
 - `PUT /api/v1/doctor/prescriptions/{id}` : modification du brouillon ; `GET .../{id}/history` : historique des révisions, réservé au médecin traitant.
-- `PATCH /api/v1/doctor/prescriptions/{id}/validate` : validation par le médecin ; le PDF standard, sans signature numérique, est disponible à `/api/v1/doctor/prescriptions/{id}/pdf` et pour le patient concerné à `/api/v1/patient/prescriptions/{id}/pdf`.
+- `PATCH /api/v1/doctor/prescriptions/{id}/validate` : validation par le médecin ; calcule l’empreinte SHA-256 du contenu et une signature interne HMAC-SHA256 liée à l’identifiant du rendez-vous, du médecin, de l’ordonnance et à l’heure de validation. Ces éléments sont imprimés dans le PDF accessible à `/api/v1/doctor/prescriptions/{id}/pdf` et au patient concerné à `/api/v1/patient/prescriptions/{id}/pdf`. Cette preuve HMAC assure l’intégrité dans la plateforme, mais n’est pas une signature électronique qualifiée.
 - `GET /api/v1/health` : endpoint public ne retournant que l'état du service.
 - `/teleconsultation/{appointmentId}` : salle vidéo Angular. Avant d’activer les périphériques, `GET /api/v1/teleconsultations/{appointmentId}/access` vérifie que l’utilisateur est le patient ou le médecin du rendez-vous, que celui-ci est confirmé et que l’horaire de consultation est en cours. La signalisation STOMP est authentifiée par JWT et réapplique cette autorisation aux abonnements et messages.
 
@@ -107,7 +107,7 @@ Les routes métier exigent `Authorization: Bearer <access_token>` et vérifient 
 
 Les réservations sont transactionnelles. Un verrou optimiste versionné sur chaque créneau, des contraintes d'exclusion PostgreSQL contre les chevauchements de réservations et de plages de disponibilité, ainsi que les contraintes uniques, empêchent les doubles réservations et les horaires qui se chevauchent ; les conflits concurrents retournent HTTP 409. La migration `V3` utilise l'extension PostgreSQL `btree_gist`.
 
-Les migrations additives `V6` et `V7` étendent le profil professionnel, les comptes rendus et leur historique, les indisponibilités datées, le centre de notifications et l'outbox de replanification. La migration `V12` ajoute le motif de consultation nullable sans modifier les rendez-vous existants. Ces migrations conservent les données présentes ; aucun effacement ni réinitialisation du schéma n'est requis.
+Les migrations additives `V6` et `V7` étendent le profil professionnel, les comptes rendus et leur historique, les indisponibilités datées, le centre de notifications et l'outbox de replanification. La migration `V12` ajoute le motif de consultation nullable sans modifier les rendez-vous existants. La migration `V13` autorise le type de révision créé lors de la signature d’une ordonnance. Ces migrations conservent les données présentes ; aucun effacement ni réinitialisation du schéma n'est requis.
 
 Les confirmations sont placées dans une outbox transactionnelle à l'enregistrement ; un rappel est planifié une heure avant le rendez-vous si celui-ci est réservé plus d'une heure à l'avance. Les notifications sont envoyées par SMTP (`MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`) avec reprises et délai exponentiel. En cas d'annulation, les messages encore en attente sont supprimés de la file. Le fuseau horaire est configurable avec `APPOINTMENT_ZONE_ID` (défaut `Europe/Paris`). Configurez SMTP pour activer l'envoi réel.
 
